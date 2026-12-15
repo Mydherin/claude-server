@@ -1,0 +1,102 @@
+#!/bin/bash
+# rc: Claude Code accounts and Remote Control instances (one tmux window each, session "rc").
+#   rc status                          accounts (signed in or not) and running windows
+#   rc login <account>                 sign in to Claude with that account (OAuth)
+#   rc new <account> [folder] [-- ...] new interactive session linked to Remote Control
+#   rc claude <account> [args]         run `claude` with that account
+#   rc attach [window]                 open tmux (leave it running: Ctrl-b d)
+#   rc restart <window>                restart a window
+#   rc accounts | setup | trust | logged-in | supervise   (used by the scripts)
+set -euo pipefail
+. "$HOME/.claude-server-env"
+CONF="$HOME/rc/instances.conf"
+SESSION=rc
+
+acct_dir() { echo "$HOME/.claude-accounts/${1:?account}"; }
+
+# Useful lines of instances.conf: account folder spawn mode
+instances() {
+  grep -Ev '^\s*(#|$)' "$CONF" | while read -r acct dir spawn mode _; do
+    echo "$acct ${dir/#\~/$HOME} ${spawn:-same-dir} ${mode:-default}"
+  done
+}
+
+# Edit the account's .claude.json atomically with a jq filter.
+config_edit() {
+  local f; f="$(acct_dir "$1")/.claude.json"; shift
+  [ -s "$f" ] || echo '{}' > "$f"
+  jq "$@" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+}
+
+ensure_tmux() { tmux has-session -t "$SESSION" 2>/dev/null || tmux new-session -d -s "$SESSION" -n shell -c "$HOME"; }
+
+cmd="${1:-status}"; shift || true
+case "$cmd" in
+  accounts)
+    { instances | awk '{print $1}'; ls "$HOME/.claude-accounts"; } | sort -u ;;
+
+  logged-in)
+    CLAUDE_CONFIG_DIR="$(acct_dir "$1")" claude auth status 2>/dev/null | jq -e '.loggedIn == true' >/dev/null ;;
+
+  setup)
+    d="$(acct_dir "$1")"; mkdir -p "$d"
+    config_edit "$1" '.remoteDialogSeen = true'
+    # Headless browser for Claude: Playwright MCP with the image's Chrome.
+    jq -e '.mcpServers.playwright' "$d/.claude.json" >/dev/null 2>&1 \
+      || CLAUDE_CONFIG_DIR="$d" claude mcp add -s user playwright -- \
+           npx -y @playwright/mcp@latest --headless --no-sandbox --isolated \
+           --output-dir "$HOME/rc/screenshots" >/dev/null ;;
+
+  trust)
+    config_edit "$1" --arg d "$(realpath "${2:?folder}")" '.projects[$d].hasTrustDialogAccepted = true' ;;
+
+  login)
+    "$0" setup "$1"
+    CLAUDE_CONFIG_DIR="$(acct_dir "$1")" exec claude auth login ;;
+
+  claude)
+    acct="${1:?account}"; shift
+    CLAUDE_CONFIG_DIR="$(acct_dir "$acct")" exec claude "$@" ;;
+
+  new)
+    acct="${1:?account}"; shift
+    dir="$HOME/projects"
+    if [ $# -gt 0 ] && [ "$1" != -- ]; then dir="${1/#\~/$HOME}"; shift; fi
+    [ "${1:-}" = -- ] && shift
+    "$0" logged-in "$acct" || { echo "account $acct is not signed in: rc login $acct" >&2; exit 1; }
+    [ -d "$dir" ] || { echo "no such folder: $dir" >&2; exit 1; }
+    "$0" setup "$acct"; "$0" trust "$acct" "$dir"
+    name="$acct-$(basename "$dir")-$(date +%H%M%S)"
+    ensure_tmux
+    tmux new-window -d -t "$SESSION" -n "$name" -c "$dir" \
+      env CLAUDE_CONFIG_DIR="$(acct_dir "$acct")" claude --remote-control "$name" "$@"
+    echo "started $name (window in tmux session $SESSION): open it in the Claude app with account $acct" ;;
+
+  status)
+    for acct in $("$0" accounts); do
+      if "$0" logged-in "$acct"; then s="signed in"; else s="NOT signed in (rc login $acct)"; fi
+      echo "account $acct: $s"
+    done
+    echo; tmux list-windows -t "$SESSION" -F '#{window_name}  pid=#{pane_pid}' 2>/dev/null || echo "tmux not running" ;;
+
+  attach)
+    if [ -n "${1:-}" ]; then exec tmux attach -t "$SESSION:$1"; else exec tmux attach -t "$SESSION"; fi ;;
+
+  restart)
+    tmux respawn-window -k -t "$SESSION:${1:?window}" ;;
+
+  supervise)
+    while true; do
+      ensure_tmux
+      instances | while read -r acct dir spawn mode; do
+        w="$acct-$(basename "$dir")"
+        tmux list-windows -t "$SESSION" -F '#{window_name}' | grep -qx "$w" && continue
+        # No pipes: claude needs tmux's TTY.
+        tmux new-window -d -t "$SESSION" -n "$w" -c "$HOME" rc-loop "$acct" "$dir" "$spawn" "$mode"
+        tmux pipe-pane -o -t "$SESSION:$w" "cat >> '$HOME/rc/logs/$w.log'"
+      done
+      sleep 30
+    done ;;
+
+  *) sed -n '2,9p' "$0"; exit 1 ;;
+esac

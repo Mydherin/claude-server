@@ -1,0 +1,29 @@
+#!/bin/bash
+# Every start, as the user: install in the home whatever is missing. Idempotent.
+set -euo pipefail
+cd "$HOME"
+mkdir -p projects .claude-accounts .local/bin rc/logs rc/screenshots
+
+cat > "$HOME/.claude-server-env" <<'ENV'
+case ":$PATH:" in *:/claude-server/bin:*) ;; *) PATH="/claude-server/bin:$PATH" ;; esac
+export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
+export DISABLE_AUTOUPDATER_WARNING=1
+ENV
+for f in .bashrc .profile; do
+  touch "$f"
+  grep -q claude-server-env "$f" || sed -i '1i [ -f "$HOME/.claude-server-env" ] && . "$HOME/.claude-server-env"' "$f"
+done
+. "$HOME/.claude-server-env"
+
+command -v claude >/dev/null || curl -fsSL https://claude.ai/install.sh | bash
+command -v mise >/dev/null || curl -fsSL https://mise.run | sh
+mise which node >/dev/null 2>&1 || mise use -g node@lts
+
+[ -f rc/instances.conf ] || cat > rc/instances.conf <<'CONF'
+# One `claude remote-control` server per line:
+#   <account> <folder> [spawn: same-dir|worktree|session] [permission mode]
+# New lines start within 30 s; `rc restart <window>` applies a change.
+personal ~/projects same-dir default
+CONF
+
+for acct in $(rc accounts); do rc setup "$acct"; done

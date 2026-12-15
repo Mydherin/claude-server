@@ -1,0 +1,18 @@
+#!/bin/bash
+# One `claude remote-control` server for <account> in <folder>, started again when it exits
+# (it quits after ~10 min without network; --continue cannot be combined with --spawn).
+set -uo pipefail
+. "$HOME/.claude-server-env"
+acct="$1" dir="$2" spawn="$3" mode="$4"
+export CLAUDE_CONFIG_DIR="$HOME/.claude-accounts/$acct"
+log() { echo "[$(date '+%F %T')] [$acct $dir] $*"; }
+
+while true; do
+  if [ ! -d "$dir" ]; then log "folder missing; retry in 60 s"; sleep 60; continue; fi
+  if ! rc logged-in "$acct"; then log "not signed in: run 'rc login $acct'; retry in 30 s"; sleep 30; continue; fi
+  rc trust "$acct" "$dir"
+  cd "$dir"
+  log "claude remote-control --spawn $spawn --permission-mode $mode"
+  claude remote-control --spawn "$spawn" --permission-mode "$mode"
+  log "exited with $?; restart in 10 s"; sleep 10
+done

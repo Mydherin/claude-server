@@ -1,0 +1,11 @@
+#!/bin/bash
+# PID 1 (under tini): prepare the home as the user, then supervise the Remote Control instances.
+set -euo pipefail
+user="${CS_USER:?}"
+home="$(getent passwd "$user" | cut -d: -f6)"
+
+chown "$user:" "$home"
+[ -n "${TZ:-}" ] && [ -f "/usr/share/zoneinfo/$TZ" ] && ln -sf "/usr/share/zoneinfo/$TZ" /etc/localtime
+
+su - "$user" -c /claude-server/bin/bootstrap
+exec su - "$user" -c '/claude-server/bin/rc supervise'

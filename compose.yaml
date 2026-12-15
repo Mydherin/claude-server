@@ -1,0 +1,55 @@
+# claude-server: Claude Code with Remote Control, one instance per account (rc/instances.conf).
+# No published ports: instances only go out over HTTPS to Anthropic.
+#   docker compose up -d --build
+#   docker exec -it -u mydherin claude-server rc status | rc login <account> | rc new <account>
+name: claude-server
+
+services:
+  claude-server:
+    build:
+      context: ./image
+      args:
+        USERNAME: ${CS_USER:-mydherin}
+        UID: ${CS_UID:-1000}
+        GID: ${CS_GID:-1000}
+    image: claude-server:latest
+    container_name: claude-server
+    hostname: ${CS_HOSTNAME:-claude-server}
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Europe/Madrid}
+    # The whole system persists in named volumes, filled from the image when first created.
+    volumes:
+      - etc:/etc
+      - usr:/usr
+      - var:/var
+      - opt:/opt
+      - root:/root
+      - home:/home
+      - srv:/srv
+    shm_size: 1g   # headless Chrome
+    deploy:
+      resources:
+        limits:
+          cpus: "${CS_CPUS:-4}"
+          memory: ${CS_MEMORY:-4g}
+    healthcheck:
+      test: ["CMD-SHELL", "su ${CS_USER:-mydherin} -c 'tmux has-session -t rc'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 180s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  etc:
+  usr:
+  var:
+  opt:
+  root:
+  home:
+  srv:
