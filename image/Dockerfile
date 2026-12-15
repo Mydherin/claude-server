@@ -33,6 +33,7 @@ RUN userdel -r ubuntu 2>/dev/null || true \
  && echo 'case ":$PATH:" in *:/claude-server/bin:*) ;; *) PATH="/claude-server/bin:$PATH" ;; esac' \
       > /etc/profile.d/claude-server.sh
 
+COPY CLAUDE.md /claude-server/CLAUDE.md
 COPY bin/ /claude-server/bin/
 RUN cp "$(command -v tini-static || command -v tini)" /claude-server/bin/tini && chmod 755 /claude-server/bin/*
 
