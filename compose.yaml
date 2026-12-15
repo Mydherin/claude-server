@@ -29,6 +29,10 @@ services:
       - srv:/srv
       # Host Docker daemon: root on the host. Paths in `-v` and compose files are host paths.
       - /var/run/docker.sock:/run/docker.sock
+    networks:
+      default: {}
+      browser:
+        ipv4_address: ${CS_BROWSER_NET_PREFIX:-172.29.250}.3
     shm_size: 1g   # headless Chrome
     deploy:
       resources:
@@ -46,6 +50,72 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  # Visible browser: one Chromium with a screen, watched and used from its web viewer
+  # (CS_BROWSER_URL) and driven by Claude over CDP (MCP `claude-browser`).
+  claude-browser:
+    image: lscr.io/linuxserver/chromium:latest
+    container_name: claude-browser
+    # Fixed: Chromium's profile lock holds hostname-pid; with a new hostname after a
+    # recreate it thinks the profile is in use elsewhere and never opens CDP.
+    hostname: claude-browser
+    restart: unless-stopped
+    environment:
+      PUID: ${CS_UID:-1000}
+      PGID: ${CS_GID:-1000}
+      TZ: ${TZ:-Europe/Madrid}
+      TITLE: claude-browser
+      # Own profile dir: Chrome refuses remote debugging on its default profile.
+      CHROME_CLI: --remote-debugging-port=9222 --user-data-dir=/config/claude-profile
+    volumes:
+      - ${CS_BROWSER_DIR:-/mnt/primary-0/claude-server/browser}:/config
+    networks:
+      default: {}
+      browser:
+        ipv4_address: ${CS_BROWSER_NET_PREFIX:-172.29.250}.2
+        aliases: [claude-browser-internal]   # only on this network: where CDP listens
+    shm_size: 1gb
+    deploy:
+      resources:
+        limits:
+          cpus: "${CS_BROWSER_CPUS:-2}"
+          memory: ${CS_BROWSER_MEMORY:-2g}
+    # Viewer: local only by default. A reverse proxy (e.g. Traefik labels in a host-only
+    # compose.override.yaml) can publish it; set CS_BROWSER_URL to the address users open.
+    ports:
+      - "${CS_BROWSER_BIND:-127.0.0.1:3300}:3000"
+    labels:
+      - "claude-server.browser-url=${CS_BROWSER_URL:-http://localhost:3300}"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # With a screen, Chromium only listens for CDP on 127.0.0.1. This relays it to the browser
+  # network only (not the default one): whoever reaches CDP controls the browser. Connecting by IP also
+  # passes Chromium's Host check and gives a usable webSocketDebuggerUrl.
+  claude-browser-cdp:
+    image: alpine/socat:latest
+    container_name: claude-browser-cdp
+    restart: unless-stopped
+    network_mode: "service:claude-browser"
+    depends_on: [claude-browser]
+    command: TCP-LISTEN:9223,bind=${CS_BROWSER_NET_PREFIX:-172.29.250}.2,fork,reuseaddr TCP:127.0.0.1:9222
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  default: {}
+  # Private: only claude-server and claude-browser (CDP and dev servers).
+  browser:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${CS_BROWSER_NET_PREFIX:-172.29.250}.0/29
 
 volumes:
   etc:

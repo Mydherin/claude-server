@@ -26,9 +26,28 @@ Casi siempre significa **otra cuenta de Claude en este servidor**. Si no está c
 |----------|------|
 | Sesión nueva en otra carpeta o proyecto | `rc new <cuenta> <carpeta>`: aparece en la app como sesión nueva |
 | Un proyecto con worktree por sesión | Añadir `<cuenta> ~/projects/<repo> worktree` a `instances.conf` (tiene que ser un repo git) |
-| Probar algo en un navegador | MCP `playwright` (Chrome sin ventana). Para enseñar el resultado, haz una captura (`browser_take_screenshot`) |
+| Abrir o probar algo en un navegador | Ver "Navegador" más abajo |
 | Instalar paquetes del sistema | `sudo apt-get install …`: todo el sistema (/etc, /usr, /var, /opt, /home…) es persistente |
 | Herramientas de desarrollo | `mise use -g <herramienta>@<versión>` |
+
+## Navegador
+
+Hay dos MCP de navegador:
+
+| MCP | Qué es | Cuándo |
+|-----|--------|--------|
+| `claude-browser` | Chromium **visible** del servicio `claude-browser`. El usuario lo ve y lo usa en directo desde su visor web | Siempre que el usuario quiera verlo o usarlo: "ábreme…", "enséñame…", "abre en el navegador…" |
+| `playwright` | Chrome sin ventana, aislado, dentro de este contenedor. Nadie lo ve | Pruebas automáticas que el usuario no necesita ver |
+
+- Al usar `claude-browser`, dale al usuario la URL del visor:
+  `docker inspect claude-browser --format '{{index .Config.Labels "claude-server.browser-url"}}'`.
+- Es **una sola pantalla para todas las sesiones**: abre una pestaña nueva y no cierres las del usuario.
+- El navegador visible no ve los ficheros de este contenedor, y su `localhost` es el suyo. Para abrir un fichero local o una app en desarrollo,
+  sírvela aquí en `0.0.0.0:<puerto>` (`python3 -m http.server <puerto>` o el servidor de desarrollo) y abre `http://claude-server:<puerto>`.
+- Si `claude-browser` falla, comprueba `docker ps --filter name=claude-browser`: son los servicios `claude-browser` y `claude-browser-cdp` del stack.
+- Para publicar el visor con otro dominio o proxy: un `compose.override.yaml` en la carpeta del stack en el host
+  (`docker inspect claude-server --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}'`), más `CS_BROWSER_URL` en su `.env`.
+  Luego `docker compose up -d claude-browser claude-browser-cdp`, nunca sobre `claude-server`.
 
 ## Docker del host
 

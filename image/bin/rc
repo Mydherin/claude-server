@@ -45,11 +45,16 @@ case "$cmd" in
     config_edit "$1" '.remoteDialogSeen = true'
     # What every session on this server should know (accounts, rc, browser).
     ln -sfn /claude-server/CLAUDE.md "$d/CLAUDE.md"
-    # Headless browser for Claude: Playwright MCP with the image's Chrome.
+    # Browsers for Claude (each added if missing, also to existing accounts):
+    #   playwright      headless, isolated Chrome inside this container (nobody watches)
+    #   claude-browser  the visible Chromium of service claude-browser (the user watches it)
     jq -e '.mcpServers.playwright' "$d/.claude.json" >/dev/null 2>&1 \
       || CLAUDE_CONFIG_DIR="$d" claude mcp add -s user playwright -- \
            npx -y @playwright/mcp@latest --headless --no-sandbox --isolated \
-           --output-dir "$HOME/rc/screenshots" >/dev/null ;;
+           --output-dir "$HOME/rc/screenshots" >/dev/null
+    jq -e '.mcpServers["claude-browser"]' "$d/.claude.json" >/dev/null 2>&1 \
+      || CLAUDE_CONFIG_DIR="$d" claude mcp add -s user claude-browser -- \
+           /claude-server/bin/claude-browser-mcp >/dev/null ;;
 
   trust)
     config_edit "$1" --arg d "$(realpath "${2:?folder}")" '.projects[$d].hasTrustDialogAccepted = true' ;;
