@@ -35,7 +35,8 @@ RUN userdel -r ubuntu 2>/dev/null || true \
 
 COPY CLAUDE.md /claude-server/CLAUDE.md
 COPY bin/ /claude-server/bin/
-RUN cp "$(command -v tini-static || command -v tini)" /claude-server/bin/tini && chmod 755 /claude-server/bin/*
+RUN cp "$(command -v tini-static || command -v tini)" /claude-server/bin/tini && chmod 755 /claude-server/bin/* \
+ && /claude-server/bin/install-docker-cli
 
 ENV CS_USER=${USERNAME}
 ENTRYPOINT ["/claude-server/bin/tini", "--", "/claude-server/bin/entrypoint"]

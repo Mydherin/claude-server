@@ -27,6 +27,8 @@ services:
       - root:/root
       - home:/home
       - srv:/srv
+      # Host Docker daemon: root on the host. Paths in `-v` and compose files are host paths.
+      - /var/run/docker.sock:/run/docker.sock
     shm_size: 1g   # headless Chrome
     deploy:
       resources:

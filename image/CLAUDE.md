@@ -30,6 +30,14 @@ Casi siempre significa **otra cuenta de Claude en este servidor**. Si no está c
 | Instalar paquetes del sistema | `sudo apt-get install …`: todo el sistema (/etc, /usr, /var, /opt, /home…) es persistente |
 | Herramientas de desarrollo | `mise use -g <herramienta>@<versión>` |
 
+## Docker del host
+
+Tienes el daemon de Docker de la VM (`docker`, `docker compose`, sin `sudo`). Es **root en el host**: ahí corren unos 45 servicios del usuario.
+- Las rutas de `-v` y de los compose son **del host**, no de este contenedor. Los ficheros del host se ven con un contenedor auxiliar: `docker run --rm -v /root/pihole:/s alpine cat /s/docker-compose.yml`.
+- Convenciones del host: stacks en `/root/<stack>`, datos en `/mnt/primary-0/<stack>`. Traefik (red `proxy`, `certresolver=cloudflare`, middleware `intranet-firewall@docker`) publica `*.skypea.dev`. Los nombres locales se dan de alta en Pi-hole (contenedor `pihole`).
+- Antes de parar, recrear o borrar contenedores, volúmenes o imágenes que no hayas creado tú, pregunta al usuario.
+- Nunca toques el contenedor `claude-server`: es donde corres tú.
+
 ## Dónde está cada cosa
 
 - Proyectos: `~/projects`, común a todas las cuentas y persistente.

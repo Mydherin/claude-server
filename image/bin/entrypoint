@@ -7,5 +7,14 @@ home="$(getent passwd "$user" | cut -d: -f6)"
 chown "$user:" "$home"
 [ -n "${TZ:-}" ] && [ -f "/usr/share/zoneinfo/$TZ" ] && ln -sf "/usr/share/zoneinfo/$TZ" /etc/localtime
 
+# Host Docker daemon (socket mounted by compose): CLI if missing (/usr is a persisted volume,
+# so older installs get it here) and a group with the socket's GID, so no sudo is needed.
+if [ -S /run/docker.sock ]; then
+  command -v docker >/dev/null || /claude-server/bin/install-docker-cli
+  gid="$(stat -c %g /run/docker.sock)"
+  getent group "$gid" >/dev/null || groupadd -g "$gid" docker-host
+  usermod -aG "$(getent group "$gid" | cut -d: -f1)" "$user"
+fi
+
 su - "$user" -c /claude-server/bin/bootstrap
 exec su - "$user" -c '/claude-server/bin/rc supervise'
