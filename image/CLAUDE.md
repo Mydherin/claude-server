@@ -37,7 +37,7 @@ Hay dos MCP de navegador:
 | MCP | Qué es | Cuándo |
 |-----|--------|--------|
 | `claude-browser` | Chromium **visible** del servicio `claude-browser`. El usuario lo ve y lo usa en directo desde su visor web | Siempre que el usuario quiera verlo o usarlo: "ábreme…", "enséñame…", "abre en el navegador…" |
-| `playwright` | Chrome sin ventana, aislado, dentro de este contenedor. Nadie lo ve | Pruebas automáticas que el usuario no necesita ver |
+| `playwright` | Chrome sin ventana dentro de este contenedor, con contexto aislado por sesión. Nadie lo ve. Se abre al usarlo y se cierra tras 10 min sin uso | Pruebas automáticas que el usuario no necesita ver |
 
 - Al usar `claude-browser`, dale al usuario la URL del visor:
   `docker inspect claude-browser --format '{{index .Config.Labels "claude-server.browser-url"}}'`.

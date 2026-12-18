@@ -1,9 +1,0 @@
-#!/bin/bash
-# MCP `claude-browser`: Playwright driving the visible Chromium (service claude-browser).
-# CDP is reached by IP: Chromium rejects other Host headers and builds its websocket URL from it.
-set -euo pipefail
-. "$HOME/.claude-server-env"
-ip="$(getent hosts claude-browser-internal | awk '{print $1; exit}')"
-[ -n "$ip" ] || { echo "claude-browser not reachable (is the service running?)" >&2; exit 1; }
-exec npx -y @playwright/mcp@latest --cdp-endpoint "http://$ip:9223" \
-  --output-dir "$HOME/rc/screenshots" "$@"

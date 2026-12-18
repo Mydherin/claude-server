@@ -1,0 +1,53 @@
+#!/bin/bash
+# Browser MCP servers shared by every Claude session on this server (over HTTP, on localhost).
+# One long-lived server per browser instead of one stdio server per session: an idle session
+# costs no browser process at all.
+#   browser-mcp install       install the pinned @playwright/mcp in the home (idempotent; bootstrap)
+#   browser-mcp headless      serve MCP `playwright`: one headless Chrome inside this container.
+#                             Each session gets its own isolated context (own tabs, cookies);
+#                             Chrome starts on the first tool call and closes when idle.
+#   browser-mcp visible       serve MCP `claude-browser`: the visible Chromium of service
+#                             claude-browser over CDP (one screen, shared by all sessions)
+#   browser-mcp url <kind>    URL that sessions use for that server (rc setup)
+# `rc supervise` keeps both servers running, each in its own tmux window.
+set -euo pipefail
+. "$HOME/.claude-server-env"
+
+VERSION=0.0.88                       # @playwright/mcp; bump here and restart both windows
+DIR="$HOME/.local/share/claude-server/playwright-mcp"
+CLI="$DIR/node_modules/@playwright/mcp/cli.js"
+OUT="$HOME/rc/screenshots"
+IDLE_MS=600000                       # headless Chrome closes after 10 min without tool calls
+
+port() { case "$1" in headless) echo 8931 ;; visible) echo 8932 ;; *) echo "unknown kind: $1" >&2; exit 1 ;; esac; }
+
+installed() { [ "$(jq -r .version "$DIR/node_modules/@playwright/mcp/package.json" 2>/dev/null)" = "$VERSION" ]; }
+
+case "${1:-}" in
+  install)
+    installed && exit 0
+    mkdir -p "$DIR"
+    npm install --prefix "$DIR" --no-fund --no-audit --loglevel=error "@playwright/mcp@$VERSION" ;;
+
+  url)
+    echo "http://localhost:$(port "${2:?kind}")/mcp" ;;
+
+  headless|visible)
+    kind="$1"; shift
+    installed || "$0" install
+    # Workspace root for files the browser reads or writes (uploads, named screenshots) when the
+    # client sends no roots: the home, where all projects live.
+    cd "$HOME"
+    args=(--port "$(port "$kind")" --output-dir "$OUT")
+    if [ "$kind" = headless ]; then
+      args+=(--headless --no-sandbox --isolated --idle-timeout "$IDLE_MS")
+    else
+      # CDP by IP: Chromium rejects other Host headers and builds its websocket URL from it.
+      ip="$(getent hosts claude-browser-internal | awk '{print $1; exit}')"
+      [ -n "$ip" ] || { echo "claude-browser not reachable (is the service running?)" >&2; exit 1; }
+      args+=(--cdp-endpoint "http://$ip:9223")
+    fi
+    exec node "$CLI" "${args[@]}" "$@" ;;
+
+  *) sed -n '2,13p' "$0"; exit 1 ;;
+esac

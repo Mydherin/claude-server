@@ -45,16 +45,13 @@ case "$cmd" in
     config_edit "$1" '.remoteDialogSeen = true'
     # What every session on this server should know (accounts, rc, browser).
     ln -sfn /claude-server/CLAUDE.md "$d/CLAUDE.md"
-    # Browsers for Claude (each added if missing, also to existing accounts):
-    #   playwright      headless, isolated Chrome inside this container (nobody watches)
+    # Browsers for Claude: shared HTTP servers run by `rc supervise` (see browser-mcp).
+    # Always rewritten, so older per-session stdio entries are migrated.
+    #   playwright      headless Chrome inside this container, isolated per session (nobody watches)
     #   claude-browser  the visible Chromium of service claude-browser (the user watches it)
-    jq -e '.mcpServers.playwright' "$d/.claude.json" >/dev/null 2>&1 \
-      || CLAUDE_CONFIG_DIR="$d" claude mcp add -s user playwright -- \
-           npx -y @playwright/mcp@latest --headless --no-sandbox --isolated \
-           --output-dir "$HOME/rc/screenshots" >/dev/null
-    jq -e '.mcpServers["claude-browser"]' "$d/.claude.json" >/dev/null 2>&1 \
-      || CLAUDE_CONFIG_DIR="$d" claude mcp add -s user claude-browser -- \
-           /claude-server/bin/claude-browser-mcp >/dev/null ;;
+    config_edit "$1" --arg pw "$(browser-mcp url headless)" --arg cb "$(browser-mcp url visible)" \
+      '.mcpServers.playwright = {type: "http", url: $pw}
+       | .mcpServers["claude-browser"] = {type: "http", url: $cb}' ;;
 
   trust)
     config_edit "$1" --arg d "$(realpath "${2:?folder}")" '.projects[$d].hasTrustDialogAccepted = true' ;;
@@ -119,6 +116,14 @@ case "$cmd" in
   supervise)
     while true; do
       ensure_tmux
+      # Shared browser MCP servers (one per browser, for all sessions).
+      for kind in headless visible; do
+        w="mcp-$kind"
+        tmux list-windows -t "$SESSION" -F '#{window_name}' | grep -qx "$w" && continue
+        tmux new-window -d -t "$SESSION" -n "$w" -c "$HOME" \
+          bash -c "while true; do browser-mcp $kind; echo \"[\$(date '+%F %T')] exited \$?; restart in 10 s\"; sleep 10; done"
+        tmux pipe-pane -o -t "$SESSION:$w" "cat >> '$HOME/rc/logs/$w.log'"
+      done
       instances | while read -r acct dir spawn mode; do
         w="$acct-$(basename "$dir")"
         tmux list-windows -t "$SESSION" -F '#{window_name}' | grep -qx "$w" && continue
