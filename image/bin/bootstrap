@@ -18,8 +18,9 @@ done
 command -v claude >/dev/null || curl -fsSL https://claude.ai/install.sh | bash
 command -v mise >/dev/null || curl -fsSL https://mise.run | sh
 mise which node >/dev/null 2>&1 || mise use -g node@lts
-# Not fatal: without it the container would not start; the MCP windows retry the install.
-browser-mcp install || echo "browser-mcp install failed; retried when its servers start" >&2
+# Not fatal: without it the container would not start; `browser` retries the install on use.
+browser install || echo "browser install failed; retried on first use" >&2
+rm -rf .local/share/claude-server/playwright-mcp   # old shared MCP servers (replaced by browser)
 
 [ -f rc/instances.conf ] || cat > rc/instances.conf <<'CONF'
 # One `claude remote-control` server per line:

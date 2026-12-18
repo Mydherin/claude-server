@@ -33,7 +33,6 @@ services:
       default: {}
       browser:
         ipv4_address: ${CS_BROWSER_NET_PREFIX:-172.29.250}.3
-    shm_size: 1g   # headless Chrome
     deploy:
       resources:
         limits:
@@ -52,7 +51,7 @@ services:
         max-file: "3"
 
   # Visible browser: one Chromium with a screen, watched and used from its web viewer
-  # (CS_BROWSER_URL) and driven by Claude over CDP (MCP `claude-browser`).
+  # (CS_BROWSER_URL) and driven by Claude over CDP (command `browser` in claude-server).
   claude-browser:
     image: lscr.io/linuxserver/chromium:latest
     container_name: claude-browser

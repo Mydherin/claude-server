@@ -17,10 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       tini sudo tmux procps ca-certificates curl wget gnupg tar xz-utils unzip zstd \
       git git-lfs gh jq ripgrep fd-find less vim-tiny nano openssh-client tzdata locales \
       build-essential pkg-config python3 python3-venv python3-pip \
-      fonts-liberation fonts-noto-color-emoji fonts-noto-cjk \
- && curl -fsSL -o /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
- && apt-get install -y --no-install-recommends /tmp/chrome.deb \
- && rm -rf /tmp/chrome.deb /var/lib/apt/lists/* \
+ && rm -rf /var/lib/apt/lists/* \
  && ln -s "$(command -v fdfind)" /usr/local/bin/fd
 
 # The ubuntu image ships user `ubuntu` with UID 1000: replace it with ours, with sudo.
@@ -35,6 +32,7 @@ RUN userdel -r ubuntu 2>/dev/null || true \
 
 COPY CLAUDE.md /claude-server/CLAUDE.md
 COPY bin/ /claude-server/bin/
+COPY lib/ /claude-server/lib/
 RUN cp "$(command -v tini-static || command -v tini)" /claude-server/bin/tini && chmod 755 /claude-server/bin/* \
  && /claude-server/bin/install-docker-cli
 

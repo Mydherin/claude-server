@@ -1,0 +1,20 @@
+#!/bin/bash
+# browser: drive the visible Chromium of service claude-browser (CDP) with playwright-core.
+# No MCP server and no browser in this container: each call connects, acts and exits.
+#   browser install    install the pinned playwright-core in the home (idempotent; bootstrap)
+#   browser help       the commands (open, snapshot, click, fill, shot, js…), in lib/browser.mjs
+set -euo pipefail
+. "$HOME/.claude-server-env"
+
+VERSION=1.66.1                       # playwright-core; bump here (no restart needed)
+DIR="$HOME/.local/share/claude-server/playwright"
+
+installed() { [ "$(jq -r .version "$DIR/node_modules/playwright-core/package.json" 2>/dev/null)" = "$VERSION" ]; }
+
+if [ "${1:-}" = install ]; then
+  installed && exit 0
+  mkdir -p "$DIR"
+  exec npm install --prefix "$DIR" --no-fund --no-audit --loglevel=error "playwright-core@$VERSION"
+fi
+installed || "$0" install >&2
+exec node /claude-server/lib/browser.mjs "$@"

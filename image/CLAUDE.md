@@ -32,16 +32,24 @@ Casi siempre significa **otra cuenta de Claude en este servidor**. Si no está c
 
 ## Navegador
 
-Hay dos MCP de navegador:
+Hay **un solo navegador**: el Chromium **visible** del servicio `claude-browser`. El usuario lo ve y lo usa en directo desde su visor web.
+En este contenedor no hay Chrome ni MCP de navegador. Se maneja con el comando **`browser`** (`playwright-core` por CDP):
+cada llamada se conecta, hace una cosa y sale, sin dejar procesos vivos. Úsalo tanto para enseñar algo al usuario como para pruebas automáticas.
 
-| MCP | Qué es | Cuándo |
-|-----|--------|--------|
-| `claude-browser` | Chromium **visible** del servicio `claude-browser`. El usuario lo ve y lo usa en directo desde su visor web | Siempre que el usuario quiera verlo o usarlo: "ábreme…", "enséñame…", "abre en el navegador…" |
-| `playwright` | Chrome sin ventana dentro de este contenedor, con contexto aislado por sesión. Nadie lo ve. Se abre al usarlo y se cierra tras 10 min sin uso | Pruebas automáticas que el usuario no necesita ver |
+```bash
+browser open https://ejemplo.com   # pestaña nueva, que pasa a ser la actual de esta sesión
+browser snapshot                   # árbol de accesibilidad con referencias [ref=e12]: mejor que una captura
+browser click e12                  # o fill e7 "texto", select, hover, press Enter, type "…"
+browser shot                       # captura en ~/rc/screenshots/
+browser js prueba.mjs              # cualquier otra cosa: código con page, context, browser (Playwright)
+browser close                      # al terminar, cierra tus pestañas
+```
 
-- Al usar `claude-browser`, dale al usuario la URL del visor:
+`browser help` lista todos los comandos. Las referencias `eN` salen del último snapshot: si la página cambia, vuelve a sacarlo.
+
+- Si el usuario quiere verlo, dale la URL del visor:
   `docker inspect claude-browser --format '{{index .Config.Labels "claude-server.browser-url"}}'`.
-- Es **una sola pantalla para todas las sesiones**: abre una pestaña nueva y no cierres las del usuario.
+- Es **una sola pantalla para todas las sesiones**: trabaja siempre en tus propias pestañas (`browser open`) y no cierres las del usuario ni las de otras sesiones.
 - El navegador visible no ve los ficheros de este contenedor, y su `localhost` es el suyo. Para abrir un fichero local o una app en desarrollo,
   sírvela aquí en `0.0.0.0:<puerto>` (`python3 -m http.server <puerto>` o el servidor de desarrollo) y abre `http://claude-server:<puerto>`.
 - Si `claude-browser` falla, comprueba `docker ps --filter name=claude-browser`: son los servicios `claude-browser` y `claude-browser-cdp` del stack.
