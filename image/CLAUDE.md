@@ -32,30 +32,59 @@ Casi siempre significa **otra cuenta de Claude en este servidor**. Si no está c
 
 ## Navegador
 
-Hay **un solo navegador**: el Chromium **visible** del servicio `claude-browser`. El usuario lo ve y lo usa en directo desde su visor web.
-En este contenedor no hay Chrome ni MCP de navegador. Se maneja con el comando **`browser`** (`playwright-core` por CDP):
-cada llamada se conecta, hace una cosa y sale, sin dejar procesos vivos. Úsalo tanto para enseñar algo al usuario como para pruebas automáticas.
+Se maneja con el comando **`browser`** (Playwright por CDP): cada llamada se conecta, hace una cosa y sale. No hay MCP de navegador. Hay dos:
+
+| | Cuándo |
+|---|---|
+| **`browser …`**: headless, propio de tu sesión | **Siempre, por defecto**: pruebas, capturas, leer webs, comprobar una app en desarrollo |
+| **`browser --visible …`**: la pantalla de `claude-browser`, que el usuario ve y usa | **Solo** si el usuario lo pide expresamente, o si tiene que intervenir él en una página (login, captcha, 2FA, pago, elegir algo) |
+
+Que una tarea sea visual o que quieras enseñar un resultado no justifica el visible: haz una captura con el headless y envíasela.
 
 ```bash
 browser open https://ejemplo.com   # pestaña nueva, que pasa a ser la actual de esta sesión
 browser snapshot                   # árbol de accesibilidad con referencias [ref=e12]: mejor que una captura
 browser click e12                  # o fill e7 "texto", select, hover, press Enter, type "…"
 browser shot                       # captura en ~/rc/screenshots/
-browser js prueba.mjs              # cualquier otra cosa: código con page, context, browser (Playwright)
+browser js prueba.mjs              # varios pasos de una vez: código con page, context, browser, playwright
 browser close                      # al terminar, cierra tus pestañas
 ```
 
 `browser help` lista todos los comandos. Las referencias `eN` salen del último snapshot: si la página cambia, vuelve a sacarlo.
 
-- Si el usuario quiere verlo, dale la URL del visor:
-  `docker inspect claude-browser --format '{{index .Config.Labels "claude-server.browser-url"}}'`.
-- Es **una sola pantalla para todas las sesiones**: trabaja siempre en tus propias pestañas (`browser open`) y no cierres las del usuario ni las de otras sesiones.
-- El navegador visible no ve los ficheros de este contenedor, y su `localhost` es el suyo. Para abrir un fichero local o una app en desarrollo,
-  sírvela aquí en `0.0.0.0:<puerto>` (`python3 -m http.server <puerto>` o el servidor de desarrollo) y abre `http://claude-server:<puerto>`.
+### Headless (por defecto)
+
+- Arranca solo con `open`, `goto` o `js`, con un perfil vacío, y se apaga al cerrar la última pestaña o tras 10 min sin uso (`BROWSER_IDLE`, en segundos). Al apagarse se pierden sus logins.
+- Corre en este contenedor: abre directamente `http://localhost:<puerto>` y `file:///…`.
+- Para varios pasos seguidos, un solo `browser js` es más rápido que muchas llamadas. Para emular un móvil, dentro del script:
+  `const c = await browser.newContext({...playwright.devices['iPhone 15']})`, y `await c.close()` al acabar.
+- Si un proyecto tiene su propia suite de Playwright, usa la suya: `npx playwright install --only-shell chromium` y `npx playwright test`. Las librerías del sistema ya están.
+
+### Visible (`--visible`)
+
+- Mismos comandos, con `--visible` delante **en cada llamada**: `browser --visible open <url>`, `browser --visible snapshot`…
+- `browser --visible open` imprime la URL del visor. Dásela al usuario, dile qué tiene que hacer y espera a que te avise.
+  Los logins que haga se quedan en ese navegador: sigue ahí con `--visible` lo que dependa de ellos y vuelve al headless para lo demás.
+- Es **una sola pantalla para todas las sesiones**: trabaja en tus propias pestañas, ciérralas al terminar y no toques las del usuario ni las de otras sesiones.
+- No ve los ficheros de este contenedor, y su `localhost` es el suyo. Para abrir un fichero local o una app en desarrollo,
+  sírvela aquí en `0.0.0.0:<puerto>` y abre `http://claude-server:<puerto>`.
 - Si `claude-browser` falla, comprueba `docker ps --filter name=claude-browser`: son los servicios `claude-browser` y `claude-browser-cdp` del stack.
 - Para publicar el visor con otro dominio o proxy: un `compose.override.yaml` en la carpeta del stack en el host
   (`docker inspect claude-server --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}'`), más `CS_BROWSER_URL` en su `.env`.
   Luego `docker compose up -d claude-browser claude-browser-cdp`, nunca sobre `claude-server`.
+
+## Cambiar este servidor
+
+Todo lo que define el servidor (este `CLAUDE.md`, `rc`, `browser`, el arranque, la imagen, el compose) está en el repo
+`~/projects/claude-server` (GitHub `Mydherin/claude-server`). **Los cambios se hacen siempre ahí, nunca en `/claude-server` ni a mano en la instancia**:
+1. Edita el repo y pruébalo (`docker build -t claude-server:test image` y un contenedor desechable si toca el arranque).
+2. Commit y push a `main`.
+3. `rc deploy`: pull en la carpeta del stack del host, build y recreación del contenedor. **Corta todas las sesiones**, también la tuya:
+   avisa antes al usuario, mira con `rc status` si hay otras trabajando y no lo lances sin su visto bueno. Después, `docker logs claude-server-deploy`.
+
+- `/etc`, `/usr`, `/var`, `/opt`, `/root`, `/home` y `/srv` son volúmenes: lo instalado sobrevive a la recreación. De la imagen solo llega siempre `/claude-server`.
+- Por eso un paquete nuevo en el `Dockerfile` no llega a una instalación existente: lo que el servidor necesite se instala, si falta, en el arranque
+  (`entrypoint` como root, `bootstrap` como usuario), como hace `browser install`.
 
 ## Docker del host
 
@@ -63,15 +92,15 @@ Tienes el daemon de Docker de la VM (`docker`, `docker compose`, sin `sudo`). Es
 - Las rutas de `-v` y de los compose son **del host**, no de este contenedor. Los ficheros del host se ven con un contenedor auxiliar: `docker run --rm -v /root/pihole:/s alpine cat /s/docker-compose.yml`.
 - Convenciones del host: stacks en `/root/<stack>`, datos en `/mnt/primary-0/<stack>`. Traefik (red `proxy`, `certresolver=cloudflare`, middleware `intranet-firewall@docker`) publica `*.skypea.dev`. Los nombres locales se dan de alta en Pi-hole (contenedor `pihole`).
 - Antes de parar, recrear o borrar contenedores, volúmenes o imágenes que no hayas creado tú, pregunta al usuario.
-- Nunca toques el contenedor `claude-server`: es donde corres tú.
+- El contenedor `claude-server` es donde corres tú: no lo toques salvo con `rc deploy`.
 
 ## Dónde está cada cosa
 
 - Proyectos: `~/projects`, común a todas las cuentas y persistente.
 - Logs de los servidores: `~/rc/logs/`. Capturas del navegador: `~/rc/screenshots/`.
-- Scripts del servidor: `/claude-server/bin/` (vienen de la imagen, se pisan al reconstruir; el código está en el repo `claude-server`).
+- Scripts del servidor: `/claude-server/bin/` (vienen de la imagen: se cambian en el repo, ver "Cambiar este servidor").
 
 ## Cuidado
 
-- No reinicies el contenedor ni hagas `rc restart` de tu propia ventana: cortarías tu propia sesión.
+- No reinicies el contenedor (para actualizarlo, `rc deploy`) ni hagas `rc restart` de tu propia ventana: cortarías tu propia sesión.
 - No muestres tokens ni el contenido de `~/.claude-accounts/*/.credentials.json`.

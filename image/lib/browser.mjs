@@ -1,6 +1,7 @@
-// browser: drive the visible Chromium of service claude-browser over CDP with playwright-core.
-// No server and no local browser: every call connects, does one thing and disconnects.
-// Usage and commands: `browser help`. Wrapper and install: /claude-server/bin/browser.
+// browser: drive a Chromium over CDP with playwright-core: this session's headless one, or the
+// visible one of service claude-browser (BROWSER_MODE=visible).
+// Every call connects, does one thing and disconnects. Usage and commands: `browser help`.
+// The wrapper /claude-server/bin/browser installs, starts and stops the headless one.
 import { createRequire } from 'node:module';
 import { promises as fs } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -8,17 +9,24 @@ import path from 'node:path';
 
 const HOME = process.env.HOME;
 const require = createRequire(path.join(HOME, '.local/share/claude-server/playwright/'));
-const { chromium } = require('playwright-core');
+const playwright = require('playwright-core');
+const { chromium } = playwright;
 
 const SHOTS = path.join(HOME, 'rc/screenshots');
 const STATE_DIR = path.join(HOME, '.cache/claude-server/browser');
-// One state per Claude session: its current tab and the tabs it opened.
-const STATE = path.join(STATE_DIR, `${process.env.CLAUDE_CODE_SESSION_ID || 'shell'}.json`);
+const VISIBLE = process.env.BROWSER_MODE === 'visible';
+// One state per Claude session and browser: its current tab and the tabs it opened.
+const STATE = path.join(STATE_DIR, `${VISIBLE ? '' : 'headless-'}${process.env.CLAUDE_CODE_SESSION_ID || 'shell'}.json`);
 const TIMEOUT = Number(process.env.BROWSER_TIMEOUT || 15000);
 
-const HELP = `browser: the visible Chromium of claude-browser (the user watches it), over CDP.
+const HELP = `browser [--visible] <command>
+  (default)    headless Chromium of this session alone: starts by itself, empty profile, sees
+               this container's localhost and file://. Closing its last tab, or 10 min unused,
+               shuts it down and discards its logins.
+  --visible    the screen of claude-browser, shared with the user. Only if the user asks for it
+               or has to do something on a page (sign in, captcha, 2FA, payment, choose…).
 Each call connects, acts and exits. Commands act on this session's current tab.
-  open [url]               new tab (becomes current; never reuse the user's tabs)
+  open [url]               new tab (becomes current; with --visible, never reuse the user's)
   goto <url>               navigate the current tab
   back | reload            history back / reload
   tabs                     all tabs: id, title, url (* current, + opened by this session)
@@ -33,10 +41,10 @@ Each call connects, acts and exits. Commands act on this session's current tab.
   press <key>              e.g. Enter, Tab, Control+a
   wait <selector|ms>       wait for a selector to be visible, or some milliseconds
   eval <expression>        evaluate JS in the page and print the result
-  js <file.mjs>            run code with page, context, browser in scope (await allowed);
-                           prints what it returns
+  js <file.mjs>            run code with page, context, browser, playwright in scope
+                           (await allowed); prints what it returns
   shot [file] [--full]     screenshot (default ~/rc/screenshots/<time>.png)
-Env: BROWSER_CDP (default http://<claude-browser-internal>:9223), BROWSER_TIMEOUT (ms).`;
+Env: BROWSER_TIMEOUT (ms, default 15000), BROWSER_IDLE (s, default 600), BROWSER_CDP (another browser).`;
 
 function die(msg) { console.error(`browser: ${msg}`); process.exit(1); }
 
@@ -57,6 +65,13 @@ async function saveState(s) {
   await fs.writeFile(STATE, JSON.stringify(s));
 }
 
+function viewerUrl() {
+  try {
+    return execFileSync('docker', ['inspect', 'claude-browser', '--format', '{{index .Config.Labels "claude-server.browser-url"}}'],
+      { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  } catch { return ''; }
+}
+
 async function targetId(context, page) {
   const s = await context.newCDPSession(page);
   try { return (await s.send('Target.getTargetInfo')).targetInfo.targetId; } finally { await s.detach().catch(() => {}); }
@@ -75,10 +90,18 @@ function byId(tabs, id) {
   return hits[0];
 }
 
-async function currentTab(browser, state) {
+// `create` (headless only): open a blank tab if there is none.
+async function currentTab(browser, state, create = false) {
   const tabs = await allTabs(browser);
-  const t = state.current && tabs.find(x => x.id === state.current);
-  if (!t) die('no current tab: `browser open <url>` or `browser use <id>`');
+  let t = state.current && tabs.find(x => x.id === state.current);
+  if (!t && create && !VISIBLE) {
+    const context = browser.contexts()[0];
+    const page = await context.newPage();
+    t = { id: await targetId(context, page), page, context };
+    state.current = t.id; state.own = [...new Set([...state.own, t.id])];
+  }
+  if (!t) die(VISIBLE ? 'no current tab: `browser --visible open <url>` or `browser --visible use <id>`'
+    : 'no current tab: `browser open <url>` or `browser use <id>`');
   t.page.setDefaultTimeout(TIMEOUT);
   return t;
 }
@@ -103,15 +126,17 @@ try {
       const context = browser.contexts()[0] || await browser.newContext();
       const page = await context.newPage();
       page.setDefaultTimeout(TIMEOUT);
-      if (args[0]) await page.goto(args[0]);
       const id = await targetId(context, page);
       state.current = id; state.own = [...new Set([...state.own, id])];
+      if (args[0]) await page.goto(args[0]);
       console.log(`${short(id)} ${await summary(page)}`);
+      const url = VISIBLE && viewerUrl();
+      if (url) console.log(`viewer for the user: ${url}`);
       break;
     }
     case 'goto': {
       if (!args[0]) die('goto <url>');
-      const { page } = await currentTab(browser, state);
+      const { page } = await currentTab(browser, state, true);
       await page.goto(args[0]);
       console.log(await summary(page));
       break;
@@ -141,11 +166,13 @@ try {
       const tabs = await allTabs(browser);
       const t = args[0] ? byId(tabs, args[0]) : tabs.find(x => x.id === state.current);
       if (!t) die('no tab to close');
-      if (!state.own.includes(t.id)) die(`tab ${short(t.id)} was not opened by this session: not closing it`);
+      if (VISIBLE && !state.own.includes(t.id)) die(`tab ${short(t.id)} was not opened by this session: not closing it`);
       await t.page.close();
       state.own = state.own.filter(id => id !== t.id);
       if (state.current === t.id) state.current = null;
       console.log(`closed ${short(t.id)}`);
+      if (!VISIBLE && tabs.length === 1)
+        await (await browser.newBrowserCDPSession()).send('Browser.close').catch(() => {});
       break;
     }
     case 'snapshot': {
@@ -192,10 +219,10 @@ try {
     }
     case 'js': {
       if (!args[0]) die('js <file.mjs>');
-      const { page, context } = await currentTab(browser, state);
+      const { page, context } = await currentTab(browser, state, true);
       const code = await fs.readFile(args[0], 'utf8');
       const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-      const r = await new AsyncFunction('page', 'context', 'browser', code)(page, context, browser);
+      const r = await new AsyncFunction('page', 'context', 'browser', 'playwright', code)(page, context, browser, playwright);
       if (r !== undefined) console.log(typeof r === 'string' ? r : JSON.stringify(r, null, 2));
       break;
     }

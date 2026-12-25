@@ -1,20 +1,102 @@
 #!/bin/bash
-# browser: drive the visible Chromium of service claude-browser (CDP) with playwright-core.
-# No MCP server and no browser in this container: each call connects, acts and exits.
-#   browser install    install the pinned playwright-core in the home (idempotent; bootstrap)
-#   browser help       the commands (open, snapshot, click, fill, shot, js…), in lib/browser.mjs
+# browser: drive a Chromium with playwright-core. Each call connects over CDP, acts and exits.
+#   browser <command>            headless Chromium of this session (the default): started on first
+#                                use, closed with its last tab or after BROWSER_IDLE seconds unused
+#   browser --visible <command>  the screen of claude-browser, which the user watches and uses: only
+#                                if the user asks for it or has to do something on a page
+#   browser install              install what is missing in the home/system (idempotent; bootstrap)
+#   browser help                 the commands (open, snapshot, click, fill, shot, js…), in lib/browser.mjs
 set -euo pipefail
 . "$HOME/.claude-server-env"
 
 VERSION=1.66.1                       # playwright-core; bump here (no restart needed)
 DIR="$HOME/.local/share/claude-server/playwright"
+CLI="$DIR/node_modules/playwright-core/cli.js"
+RUN="$HOME/.cache/claude-server/browser"
+IDLE="${BROWSER_IDLE:-600}"
+mkdir -p "$DIR" "$RUN"
 
-installed() { [ "$(jq -r .version "$DIR/node_modules/playwright-core/package.json" 2>/dev/null)" = "$VERSION" ]; }
+# Headless shell of the pinned version (Playwright's shared cache; empty if not installed).
+shell_bin() {
+  local rev
+  rev="$(jq -r '.browsers[] | select(.name == "chromium-headless-shell") | .revision' \
+    "$DIR/node_modules/playwright-core/browsers.json" 2>/dev/null)" || return 0
+  local d="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}/chromium_headless_shell-$rev"
+  [ ! -f "$d/INSTALLATION_COMPLETE" ] || find "$d" -type f \( -name chrome-headless-shell -o -name headless_shell \) | head -1
+}
+core_ok() { [ "$(jq -r .version "$DIR/node_modules/playwright-core/package.json" 2>/dev/null)" = "$VERSION" ]; }
 
-if [ "${1:-}" = install ]; then
-  installed && exit 0
-  mkdir -p "$DIR"
-  exec npm install --prefix "$DIR" --no-fund --no-audit --loglevel=error "playwright-core@$VERSION"
+install_all() (
+  flock 8
+  core_ok || npm install --prefix "$DIR" --no-fund --no-audit --loglevel=error "playwright-core@$VERSION"
+  [ -n "$(shell_bin)" ] || node "$CLI" install --only-shell --no-progress chromium
+  # System libraries and fonts (sudo apt), only if missing.
+  if ldd "$(shell_bin)" | grep -q 'not found' || [ -z "$(fc-list 2>/dev/null | head -1)" ]; then
+    node "$CLI" install-deps chromium
+  fi
+) 8>"$RUN/install.lock"
+
+alive() {
+  local port
+  port="$(head -1 "$(cat "$1.profile" 2>/dev/null)/DevToolsActivePort" 2>/dev/null)" || return 1
+  [ -n "$port" ] && curl -fs -m 2 -o /dev/null "http://127.0.0.1:$port/json/version" || return 1
+  export BROWSER_CDP="http://127.0.0.1:$port"
+}
+
+# Runs detached: one headless Chromium with a throwaway profile, until closed or unused for $IDLE s.
+# Every call holds $base.use shared while it runs, so a long one is never cut off.
+if [ "${1:-}" = _serve ]; then
+  base="$2" profile="$3"
+  # No sandbox (Docker blocks its namespaces) nor /dev/shm (64 MB), as Playwright does in containers.
+  "$(shell_bin)" --remote-debugging-port=0 --user-data-dir="$profile" --window-size=1280,900 \
+    --no-sandbox --disable-dev-shm-usage --disable-gpu --hide-scrollbars --mute-audio \
+    --no-startup-window --no-first-run --disable-extensions --disable-background-networking --disable-component-update \
+    --disable-sync --password-store=basic &
+  pid=$!
+  trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$profile"' EXIT
+  trap 'exit 0' TERM INT HUP
+  while sleep 1; kill -0 "$pid" 2>/dev/null; do
+    [ $(( $(date +%s) - $(stat -c %Y "$base.use") )) -lt "$IDLE" ] && continue
+    exec 7<"$base.use"
+    if flock -n -x 7; then kill "$pid" 2>/dev/null || true; break; fi
+    exec 7<&-
+  done
+  exit 0
 fi
-installed || "$0" install >&2
-exec node /claude-server/lib/browser.mjs "$@"
+
+mode=headless
+if [ "${1:-}" = --visible ]; then mode=visible; shift; fi
+case "${1:-help}" in
+  install) install_all; exit ;;
+  help|-h|--help) core_ok || install_all >&2; exec node /claude-server/lib/browser.mjs help ;;
+esac
+
+if [ "$mode" = visible ] || [ -n "${BROWSER_CDP:-}" ]; then
+  core_ok || install_all >&2
+  BROWSER_MODE=visible exec node /claude-server/lib/browser.mjs "$@"
+fi
+
+base="$RUN/headless-${CLAUDE_CODE_SESSION_ID:-shell}"
+exec 9>>"$base.use"; flock -s 9; touch "$base.use"
+if ! alive "$base"; then
+  case "$1" in open|goto|js) ;; *)   # nothing to act on: do not start it for that
+    echo "browser: no tabs open (the headless browser closes when unused): browser open <url>" >&2; exit 1 ;;
+  esac
+  { core_ok && [ -n "$(shell_bin)" ]; } || install_all >&2
+  (
+    flock 8
+    alive "$base" && exit 0          # a parallel call has just started it
+    profile="$(mktemp -d "$RUN/profile-XXXXXX")"
+    echo "$profile" > "$base.profile"
+    setsid "$0" _serve "$base" "$profile" </dev/null >"$base.log" 2>&1 8>&- 9>&- &
+    for _ in $(seq 150); do
+      alive "$base" && exit 0
+      kill -0 $! 2>/dev/null || break   # it died: do not wait for it
+      sleep 0.1
+    done
+    echo "browser: headless Chromium did not start; try \`browser install\`, see $base.log" >&2; exit 1
+  ) 8>"$base.start"
+  alive "$base"
+fi
+# Node inherits fd 9: the browser counts as in use until this call ends.
+BROWSER_MODE=headless exec node /claude-server/lib/browser.mjs "$@"

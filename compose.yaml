@@ -51,7 +51,8 @@ services:
         max-file: "3"
 
   # Visible browser: one Chromium with a screen, watched and used from its web viewer
-  # (CS_BROWSER_URL) and driven by Claude over CDP (command `browser` in claude-server).
+  # (CS_BROWSER_URL) and driven by Claude over CDP (`browser --visible` in claude-server). Only for
+  # what the user asks to see or has to do; everything else runs headless inside claude-server.
   claude-browser:
     image: lscr.io/linuxserver/chromium:latest
     container_name: claude-browser
