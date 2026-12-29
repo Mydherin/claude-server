@@ -29,6 +29,7 @@ Casi siempre significa **otra cuenta de Claude en este servidor**. Si no está c
 | Abrir o probar algo en un navegador | Ver "Navegador" más abajo |
 | Instalar paquetes del sistema | `sudo apt-get install …`: todo el sistema (/etc, /usr, /var, /opt, /home…) es persistente |
 | Herramientas de desarrollo | `mise use -g <herramienta>@<versión>` |
+| "Actualiza el servidor / las dependencias" | `rc update`: paquetes apt, `mise` y sus herramientas, sin cortar sesiones |
 
 ## Navegador
 
@@ -79,7 +80,8 @@ Todo lo que define el servidor (este `CLAUDE.md`, `rc`, `browser`, el arranque, 
 `~/projects/claude-server` (GitHub `Mydherin/claude-server`). **Los cambios se hacen siempre ahí, nunca en `/claude-server` ni a mano en la instancia**:
 1. Edita el repo y pruébalo (`docker build -t claude-server:test image` y un contenedor desechable si toca el arranque).
 2. Commit y push a `main`.
-3. `rc deploy`: pull en la carpeta del stack del host, build y recreación del contenedor. **Corta todas las sesiones**, también la tuya:
+3. `rc deploy`: pull en la carpeta del stack del host, build con imágenes base nuevas y recreación de los contenedores
+   que cambien (también `claude-browser` y `claude-browser-cdp`). **Corta todas las sesiones**, también la tuya:
    avisa antes al usuario, mira con `rc status` si hay otras trabajando y no lo lances sin su visto bueno. Después, `docker logs claude-server-deploy`.
 
 - `/etc`, `/usr`, `/var`, `/opt`, `/root`, `/home` y `/srv` son volúmenes: lo instalado sobrevive a la recreación. De la imagen solo llega siempre `/claude-server`.
@@ -97,7 +99,7 @@ Tienes el daemon de Docker de la VM (`docker`, `docker compose`, sin `sudo`). Es
 ## Dónde está cada cosa
 
 - Proyectos: `~/projects`, común a todas las cuentas y persistente.
-- Logs de los servidores: `~/rc/logs/`. Capturas del navegador: `~/rc/screenshots/`.
+- Logs de los servidores: `~/rc/logs/` (al pasar de 50 MB se vacían y sus últimos 10 MB quedan en `<log>.1`). Capturas del navegador: `~/rc/screenshots/`.
 - Scripts del servidor: `/claude-server/bin/` (vienen de la imagen: se cambian en el repo, ver "Cambiar este servidor").
 
 ## Cuidado

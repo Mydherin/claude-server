@@ -8,9 +8,11 @@
 #   rc claude <account> [args]         run `claude` with that account
 #   rc attach [window]                 open tmux (leave it running: Ctrl-b d)
 #   rc restart <window>                restart a window
+#   rc update                          update the running system (apt, mise and its tools); sessions go on
 #   rc deploy                          update this server from origin/main: pull in the stack folder of
-#                                      the host, build, recreate the container (ends every session)
-#   rc accounts | setup | trust | logged-in | supervise   (used by the scripts)
+#                                      the host, build with newer base images, recreate the containers
+#                                      (ends every session)
+#   rc accounts | setup | trust | logged-in | supervise | rotate-logs   (used by the scripts)
 set -euo pipefail
 . "$HOME/.claude-server-env"
 CONF="$HOME/rc/instances.conf"
@@ -33,6 +35,16 @@ config_edit() {
 }
 
 ensure_tmux() { tmux has-session -t "$SESSION" 2>/dev/null || tmux new-session -d -s "$SESSION" -n shell -c "$HOME"; }
+
+# Logs over 50 MB: keep their last 10 MB in <log>.1 and empty them in place (pipe-pane appends,
+# so running windows go on writing to the same file).
+rotate_logs() {
+  local f
+  for f in "$HOME"/rc/logs/*.log; do
+    [ -f "$f" ] && [ "$(stat -c %s "$f")" -gt $((50 * 1024 * 1024)) ] || continue
+    tail -c 10M "$f" > "$f.1" && truncate -s 0 "$f"
+  done
+}
 
 cmd="${1:-status}"; shift || true
 case "$cmd" in
@@ -110,17 +122,32 @@ case "$cmd" in
   restart)
     tmux respawn-window -k -t "$SESSION:${1:?window}" ;;
 
+  update)
+    # Nothing is restarted: running processes keep the old binaries and libraries. node is run
+    # through mise's shims, and mise removes a replaced version only after a grace period.
+    apt=(sudo env DEBIAN_FRONTEND=noninteractive apt-get -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+    "${apt[@]}" update
+    "${apt[@]}" upgrade -y
+    cd "$HOME"
+    mise self-update --yes || echo "mise self-update failed; upgrading its tools anyway" >&2
+    mise upgrade --global --yes ;;
+
   deploy)
     stack="$(docker inspect claude-server --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}')"
     helper=(-v /var/run/docker.sock:/var/run/docker.sock -v "$stack:$stack" -w "$stack")
     # As the owner of the clone, so its files keep their owner.
     docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$stack:/stack" -w /stack docker:cli git pull --ff-only origin main
-    docker run --rm "${helper[@]}" docker:cli docker compose build claude-server
+    docker run --rm "${helper[@]}" docker:cli docker compose build --pull claude-server
+    docker run --rm "${helper[@]}" docker:cli docker compose pull claude-browser claude-browser-cdp
     # Recreating the container kills this script: a helper on the host finishes the job.
     docker rm -f claude-server-deploy >/dev/null 2>&1 || true
     docker run -d --name claude-server-deploy "${helper[@]}" docker:cli \
-      sh -c 'sleep 30; docker compose up -d --no-deps --no-build --wait claude-server' >/dev/null
-    echo "built; claude-server is recreated in 30 s if anything changed. Result: docker logs claude-server-deploy" ;;
+      sh -c 'sleep 30
+        docker compose up -d --no-deps --no-build --wait claude-server &&
+        docker compose up -d --no-build claude-browser &&
+        # It shares the network of claude-browser: recreate it too, or it may stay on the old one.
+        docker compose up -d --no-deps --no-build --force-recreate claude-browser-cdp' >/dev/null
+    echo "built; in 30 s the containers that changed are recreated. Result: docker logs claude-server-deploy" ;;
 
   supervise)
     while true; do
@@ -132,8 +159,12 @@ case "$cmd" in
         tmux new-window -d -t "$SESSION" -n "$w" -c "$HOME" rc-loop "$acct" "$dir" "$spawn" "$mode"
         tmux pipe-pane -o -t "$SESSION:$w" "cat >> '$HOME/rc/logs/$w.log'"
       done
+      rotate_logs || true
       sleep 30
     done ;;
 
-  *) sed -n '2,13p' "$0"; exit 1 ;;
+  rotate-logs)
+    rotate_logs ;;
+
+  *) sed -n '2,15p' "$0"; exit 1 ;;
 esac
