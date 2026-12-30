@@ -1,0 +1,61 @@
+#!/bin/bash
+# polyarch-session-launcher: `sessionLauncher` of the polyarch plugin (handoff protocol v1).
+# Reads the request as JSON on stdin, opens the follow-up session with `rc new` (same account,
+# folder, model, effort and permission mode) and reports {status, sessionRef, message} on stdout.
+# Handled failures exit 0 with status "failed", so the plugin can show the reason.
+# Every value reaches claude as its own argument (no shell in between); `rc setup` configures it.
+set -euo pipefail
+RC="$(dirname "$(realpath "$0")")/rc"
+
+report() { jq -cn --arg s "$1" --arg r "$2" --arg m "$3" '{status: $s, sessionRef: $r, message: $m}'; exit 0; }
+fail() { report failed "" "$1"; }
+
+request="$(cat)"
+jq -e '.version == 1' <<<"$request" >/dev/null 2>&1 || fail "unsupported request (expected protocol version 1)"
+jq -e '[.projectDir, .handoffPath, .name, .model, .effort, .permissionMode, .configDir]
+  | all(. == null or (type == "string" and (test("[[:cntrl:]]") | not)))' <<<"$request" >/dev/null ||
+  fail "invalid value in the request"
+field() { jq -r --arg k "$1" '.[$k] // ""' <<<"$request"; }
+dir="$(field projectDir)"; handoff="$(field handoffPath)"; name="$(field name)"
+model="$(field model)"; effort="$(field effort)"; mode="$(field permissionMode)"; config="$(field configDir)"
+
+# tmux expands `#…` in the folder and splits commands at a trailing `;`.
+[[ $dir == /* && $dir != *'#'* && $dir != *';' && -d $dir ]] || fail "unusable project folder: $dir"
+[[ $handoff == /* && $handoff != *'"'* && -f $handoff ]] || fail "no such handoff file: $handoff"
+[[ $name != *';' ]] || fail "unusable session name"
+[[ -z $model || $model =~ ^[][A-Za-z0-9._:/-]*[][A-Za-z0-9]$ ]] || fail "unusable model: $model"
+[[ -z $effort || $effort =~ ^[a-z]+$ ]] || fail "unusable effort: $effort"
+# Never more than the original session had: without a mode, the account's settings could give more.
+case "$mode" in
+  ""|default) mode=manual ;;
+  manual|acceptEdits|plan|auto|dontAsk|bypassPermissions) ;;
+  *) fail "unknown permission mode: $mode" ;;
+esac
+account="${config%/}"; account="${account##*/}"
+[[ $account =~ ^[A-Za-z0-9_-]+$ && ${config%/} == "$HOME/.claude-accounts/$account" ]] ||
+  fail "configDir is not an account of this server: ${config:-(none)}"
+
+args=(--permission-mode "$mode")
+[ -z "$model" ] || args+=(--model "$model")
+[ -z "$effort" ] || args+=(--effort "$effort")
+[ -z "$name" ] || args+=(--name "$name")
+# Same text as the plugin's buildContinuationPrompt. As the last, positional argument, the
+# interactive session submits it on start.
+args+=("Continúa el relevo de la sesión anterior. Antes de hacer nada, llama a la herramienta mcp__polyarch__read_handoff (si no está cargada, cárgala con ToolSearch) con handoff \"$handoff\" y sigue el trabajo que describe.")
+
+if ! out="$("$RC" new "$account" "$dir" -- "${args[@]}" 2>&1)"; then
+  fail "rc new failed: $(tail -n 3 <<<"$out")"
+fi
+window="$(sed -n 's/^started \(.*\) (window in tmux session .*/\1/p' <<<"$out")"
+[ -n "$window" ] || fail "rc new did not report a session: $(tail -n 3 <<<"$out")"
+# tmux creates the window even if claude exits at once (bad model, broken login…): check it stays.
+sleep 5
+id="$(tmux list-windows -t rc -F '#{window_id} #{window_name}' 2>/dev/null |
+  awk -v n="$window" 'substr($0, index($0, " ") + 1) == n {print $1}' | tail -n 1)"
+[ -n "$id" ] || fail "session $window exited right after starting"
+# The first time in an account, bypassPermissions stops at a warning only a person may accept.
+if [ "$mode" = bypassPermissions ] && tmux capture-pane -p -t "$id" | grep -q 'Yes, I accept'; then
+  tmux kill-window -t "$id"
+  fail "account $account has not accepted the Bypass Permissions warning yet"
+fi
+report started "$window" "Sesión \"$window\" abierta en la cuenta $account: aparece en la app de Claude."

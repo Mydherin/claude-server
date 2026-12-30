@@ -31,6 +31,12 @@ Casi siempre significa **otra cuenta de Claude en este servidor**. Si no está c
 | Herramientas de desarrollo | `mise use -g <herramienta>@<versión>` |
 | "Actualiza el servidor / las dependencias" | `rc update`: paquetes apt, `mise` y sus herramientas, sin cortar sesiones |
 
+## Relevo de sesión (plugin polyarch)
+
+`rc setup <cuenta>` (en cada arranque, `rc link` y `rc new`) pone `polyarch-session-launcher` como `sessionLauncher` del plugin,
+si está instalado y el usuario no ha puesto otro. Con él, el relevo abre la sesión nueva con `rc new`, visible en la app.
+Si el plugin se instala después, basta `rc setup <cuenta>`.
+
 ## Navegador
 
 Se maneja con el comando **`browser`** (Playwright por CDP): cada llamada se conecta, hace una cosa y sale. No hay MCP de navegador. Hay dos:

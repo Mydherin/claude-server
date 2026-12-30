@@ -34,6 +34,18 @@ config_edit() {
   jq "$@" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 }
 
+# polyarch plugin, if installed in that account: use this server's session launcher for its
+# handoffs, unless the user already set the option (any value).
+configure_polyarch() {
+  local d state plugin=polyarch@polyarch
+  d="$(acct_dir "$1")"
+  # Fails when the plugin is not installed: nothing to do.
+  state="$(CLAUDE_CONFIG_DIR="$d" timeout 30 claude plugin configure "$plugin" --json 2>/dev/null)" || return 0
+  jq -e '.schema.sessionLauncher and (.configured | index("sessionLauncher") | not)' <<<"$state" >/dev/null || return 0
+  echo '{"sessionLauncher":"/claude-server/bin/polyarch-session-launcher"}' |
+    CLAUDE_CONFIG_DIR="$d" timeout 30 claude plugin configure "$plugin" --values-stdin >/dev/null
+}
+
 ensure_tmux() { tmux has-session -t "$SESSION" 2>/dev/null || tmux new-session -d -s "$SESSION" -n shell -c "$HOME"; }
 
 # Logs over 50 MB: keep their last 10 MB in <log>.1 and empty them in place (pipe-pane appends,
@@ -60,7 +72,8 @@ case "$cmd" in
     # What every session on this server should know (accounts, rc, browser).
     ln -sfn /claude-server/CLAUDE.md "$d/CLAUDE.md"
     # No browser MCP servers: sessions use the `browser` command (see CLAUDE.md). Drop old entries.
-    config_edit "$1" 'del(.mcpServers.playwright, .mcpServers["claude-browser"])' ;;
+    config_edit "$1" 'del(.mcpServers.playwright, .mcpServers["claude-browser"])'
+    configure_polyarch "$1" || echo "account $1: could not configure the polyarch session launcher" >&2 ;;
 
   trust)
     config_edit "$1" --arg d "$(realpath "${2:?folder}")" '.projects[$d].hasTrustDialogAccepted = true' ;;
