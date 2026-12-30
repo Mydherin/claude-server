@@ -9,9 +9,6 @@
 #   rc attach [window]                 open tmux (leave it running: Ctrl-b d)
 #   rc restart <window>                restart a window
 #   rc update                          update the running system (apt, mise and its tools); sessions go on
-#   rc deploy                          update this server from origin/main: pull in the stack folder of
-#                                      the host, build with newer base images, recreate the containers
-#                                      (ends every session)
 #   rc accounts | setup | trust | logged-in | supervise | rotate-logs   (used by the scripts)
 set -euo pipefail
 . "$HOME/.claude-server-env"
@@ -145,23 +142,6 @@ case "$cmd" in
     mise self-update --yes || echo "mise self-update failed; upgrading its tools anyway" >&2
     mise upgrade --global --yes ;;
 
-  deploy)
-    stack="$(docker inspect claude-server --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}')"
-    helper=(-v /var/run/docker.sock:/var/run/docker.sock -v "$stack:$stack" -w "$stack")
-    # As the owner of the clone, so its files keep their owner.
-    docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$stack:/stack" -w /stack docker:cli git pull --ff-only origin main
-    docker run --rm "${helper[@]}" docker:cli docker compose build --pull claude-server
-    docker run --rm "${helper[@]}" docker:cli docker compose pull claude-browser claude-browser-cdp
-    # Recreating the container kills this script: a helper on the host finishes the job.
-    docker rm -f claude-server-deploy >/dev/null 2>&1 || true
-    docker run -d --name claude-server-deploy "${helper[@]}" docker:cli \
-      sh -c 'sleep 30
-        docker compose up -d --no-deps --no-build --wait claude-server &&
-        docker compose up -d --no-build claude-browser &&
-        # It shares the network of claude-browser: recreate it too, or it may stay on the old one.
-        docker compose up -d --no-deps --no-build --force-recreate claude-browser-cdp' >/dev/null
-    echo "built; in 30 s the containers that changed are recreated. Result: docker logs claude-server-deploy" ;;
-
   supervise)
     while true; do
       ensure_tmux
@@ -179,5 +159,5 @@ case "$cmd" in
   rotate-logs)
     rotate_logs ;;
 
-  *) sed -n '2,15p' "$0"; exit 1 ;;
+  *) sed -n '2,12p' "$0"; exit 1 ;;
 esac

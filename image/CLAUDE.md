@@ -86,9 +86,10 @@ Todo lo que define el servidor (este `CLAUDE.md`, `rc`, `browser`, el arranque, 
 `~/projects/claude-server` (GitHub `Mydherin/claude-server`). **Los cambios se hacen siempre ahí, nunca en `/claude-server` ni a mano en la instancia**:
 1. Edita el repo y pruébalo (`docker build -t claude-server:test image` y un contenedor desechable si toca el arranque).
 2. Commit y push a `main`.
-3. `rc deploy`: pull en la carpeta del stack del host, build con imágenes base nuevas y recreación de los contenedores
-   que cambien (también `claude-browser` y `claude-browser-cdp`). **Corta todas las sesiones**, también la tuya:
-   avisa antes al usuario, mira con `rc status` si hay otras trabajando y no lo lances sin su visto bueno. Después, `docker logs claude-server-deploy`.
+3. Desde `~/projects/claude-server`: `.prod/deploy --dry-run` (solo comprueba) y después `.prod/deploy`. Es local, ignorado
+   por git; ver `.prod/deployment.md`. El host actualiza su clon, construye y recrea los contenedores que cambien.
+   **Corta todas las sesiones**, también la tuya: avisa antes al usuario, mira con `rc status` si hay otras trabajando
+   y no lo lances sin su visto bueno. Después, `docker logs claude-server-deploy`.
 
 - `/etc`, `/usr`, `/var`, `/opt`, `/root`, `/home` y `/srv` son volúmenes: lo instalado sobrevive a la recreación. De la imagen solo llega siempre `/claude-server`.
 - Por eso un paquete nuevo en el `Dockerfile` no llega a una instalación existente: lo que el servidor necesite se instala, si falta, en el arranque
@@ -100,7 +101,7 @@ Tienes el daemon de Docker de la VM (`docker`, `docker compose`, sin `sudo`). Es
 - Las rutas de `-v` y de los compose son **del host**, no de este contenedor. Los ficheros del host se ven con un contenedor auxiliar: `docker run --rm -v /root/pihole:/s alpine cat /s/docker-compose.yml`.
 - Convenciones del host: stacks en `/root/<stack>`, datos en `/mnt/primary-0/<stack>`. Traefik (red `proxy`, `certresolver=cloudflare`, middleware `intranet-firewall@docker`) publica `*.skypea.dev`. Los nombres locales se dan de alta en Pi-hole (contenedor `pihole`).
 - Antes de parar, recrear o borrar contenedores, volúmenes o imágenes que no hayas creado tú, pregunta al usuario.
-- El contenedor `claude-server` es donde corres tú: no lo toques salvo con `rc deploy`.
+- El contenedor `claude-server` es donde corres tú: no lo toques salvo con `.prod/deploy`.
 
 ## Dónde está cada cosa
 
@@ -110,5 +111,5 @@ Tienes el daemon de Docker de la VM (`docker`, `docker compose`, sin `sudo`). Es
 
 ## Cuidado
 
-- No reinicies el contenedor (para actualizarlo, `rc deploy`) ni hagas `rc restart` de tu propia ventana: cortarías tu propia sesión.
+- No reinicies el contenedor (para actualizarlo, `.prod/deploy`) ni hagas `rc restart` de tu propia ventana: cortarías tu propia sesión.
 - No muestres tokens ni el contenido de `~/.claude-accounts/*/.credentials.json`.
